@@ -85,13 +85,26 @@
   .hours .t { color: var(--fg); }
   .hours .p { color: var(--accent); font-size: .85em; }
 
-  /* ---- 第三、四象限：之後再決定用途 ---- */
-  .placeholder {
-    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    color: #2a2a2a; font-size: min(9cqh, 5cqw);
+  /* ---- 第三＋四象限：電子雞活動範圍 ---- */
+  #bottom { display: block; padding: 0; }
+  #petCanvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+  #petInfo {
+    position: absolute; left: 3vw; top: 6%; font-size: 11px; color: #555; line-height: 1.6;
+    pointer-events: none;
   }
+  #petInfo .bar { width: 60px; height: 3px; background: #151515; border-radius: 2px; display: inline-block; vertical-align: middle; margin-left: 4px; }
+  #petInfo .bar i { display: block; height: 3px; border-radius: 2px; }
 
-  #status { position: absolute; right: 1.5vw; bottom: .8vh; font-size: 10px; color: #333; }
+  /* 右下角：更新時間＋重新整理 */
+  #corner { position: absolute; right: 1.5vw; bottom: 1vh; display: flex; align-items: center; gap: 6px; }
+  #status { font-size: 10px; color: #333; }
+  #refresh {
+    width: 28px; height: 28px; border-radius: 50%; border: 1px solid #222; background: transparent;
+    color: #444; font-size: 15px; line-height: 26px; text-align: center; padding: 0;
+  }
+  #refresh:active { color: #aaa; border-color: #555; }
+  #refresh.spin { animation: spin .8s linear infinite; color: #7cc4ff; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 
   /* 直放時提示橫放 */
   #rotate { display: none; position: fixed; inset: 0; background: #000; color: var(--dim);
@@ -136,11 +149,13 @@
 <div id="band"></div>
 
 <div id="bottom" class="half">
-  <section class="q" id="q3"><div class="placeholder">第三象限</div></section>
-  <section class="q" id="q4"><div class="placeholder">第四象限</div></section>
+  <canvas id="petCanvas"></canvas>
+  <div id="petInfo"></div>
+  <div id="corner">
+    <span id="status"></span>
+    <button id="refresh" aria-label="重新整理">↻</button>
+  </div>
 </div>
-
-<div id="status"></div>
 <div id="rotate">請把手機橫放</div>
 
 <div id="cal">
@@ -219,6 +234,7 @@ function layout(b = band) {
   el.style.height = b.w + 'px';
   el.className = b.style === 'none' ? '' : b.style;
   el.style.setProperty('--band-color', b.color);
+  if (typeof resizePet === 'function') resizePet();
 }
 addEventListener('resize', () => layout());
 screen.orientation?.addEventListener?.('change', () => setTimeout(layout, 300));
@@ -405,14 +421,237 @@ document.addEventListener('pointerup', () => {
 document.addEventListener('pointercancel', () => { clearTimeout(pressTimer); pressTimer = null; });
 document.addEventListener('contextmenu', e => e.preventDefault());
 
+/* ======== 電子雞：炸蝦 ========
+   數值存在手機本機，關掉網頁的時間也會照算。
+   點一下炸蝦＝陪玩；長按炸蝦＝餵食；點空地＝叫牠走過去。
+   不會死，太久沒照顧只會不開心。 */
+const SHRIMP = [               // 面向右（右邊是頭、左邊是尾巴）
+  "........XXXXXXXXX...",
+  "......XXoOoOoOoOOX..",
+  ".....XOoOdOOoOdOOOX.",
+  "RR..XOOOOOOOdOOOOOOX",
+  "RrRXOdOOoOOOOOOOOOOX",
+  ".RrXOOOOOOOOOOOOOOOX",
+  "RrRXOOoOOdOOOOOOOOOX",
+  "RR..XOOOOOOOOdOOOOX.",
+  ".....XOdOOoOOOOOOX..",
+  "......XXXXXXXXXXX...",
+];
+const SC = { X:'#5a2e0c', O:'#e39a35', o:'#f7c96b', d:'#b86a1c', R:'#e2463c', r:'#ff8a66',
+             E:'#1a1a1a', K:'#ff8f8f', M:'#9c2f2a', T:'#7cc4ff', F:'#5a2e0c', H:'#ff6b81', W:'#f4f4f4', N:'#2b4a2f' };
+const PET_DEFAULT = () => ({ full: 80, mood: 80, energy: 80, born: Date.now(), last: Date.now(), name: '炸蝦' });
+let pet = Object.assign(PET_DEFAULT(), store.get('pet'));
+const pv = { x: .5, tx: .5, dir: 1, hop: 0, act: null, actT: 0, say: '', sayT: 0, t: 0, hearts: [] };
+let pb = { x: 0, y: 0, w: 0, h: 0 };          // 炸蝦目前在畫面上的範圍（點擊判定用）
+const pc = $('petCanvas'), pg = pc.getContext('2d');
+const clamp = v => Math.max(0, Math.min(100, v));
+
+function isNight() {
+  const [s, e] = CONFIG.night, h = new Date().getHours();
+  return s > e ? (h >= s || h < e) : (h >= s && h < e);
+}
+const sleeping = () => isNight();
+const sad = () => pet.full < 25 || pet.mood < 25;
+const ageDays = () => Math.floor((Date.now() - pet.born) / 864e5) + 1;
+
+function petDecay() {
+  const now = Date.now(), hrs = (now - pet.last) / 36e5;
+  pet.last = now;
+  if (hrs > 0) {
+    pet.full = clamp(pet.full - hrs * 100 / 12);                       // 約半天餓扁
+    pet.mood = clamp(pet.mood - hrs * 100 / 24 - (pet.full < 20 ? hrs * 5 : 0));
+    pet.energy = clamp(pet.energy + (sleeping() ? hrs * 100 / 8 : -hrs * 100 / 16));
+  }
+  store.set('pet', pet);
+  renderPetInfo();
+}
+
+function renderPetInfo() {
+  const bar = (v, c) => `<span class="bar"><i style="width:${Math.round(v)}%;background:${c}"></i></span>`;
+  $('petInfo').innerHTML = `${pet.name} · 第 ${ageDays()} 天<br>`
+    + `飽足${bar(pet.full, '#a86d2a')}<br>心情${bar(pet.mood, '#3d6f94')}<br>精神${bar(pet.energy, '#3f7d6a')}`;
+}
+
+function say(text, sec = 3) { pv.say = text; pv.sayT = sec * 10; }
+
+function resizePet() {
+  const r = $('bottom').getBoundingClientRect();
+  pc.width = Math.max(1, Math.round(r.width));
+  pc.height = Math.max(1, Math.round(r.height));
+}
+
+function petPx(x, y, c, ox, oy, P) {
+  const col = pv.dir > 0 ? x : 19 - x;                // 面向左時左右翻轉
+  pg.fillStyle = SC[c] || c;
+  pg.fillRect(ox + col * P, oy + y * P, P, P);
+}
+
+function petStep() {
+  pv.t++;
+  const zz = sleeping();
+  if (pv.actT > 0 && --pv.actT === 0) pv.act = null;
+  if (pv.sayT > 0 && --pv.sayT === 0) pv.say = '';
+  pv.hop = Math.max(0, pv.hop - 1);
+
+  if (!zz && !pv.act) {
+    const speed = (sad() || pet.energy < 20 ? .0012 : .0025);
+    if (Math.abs(pv.x - pv.tx) > .004) {
+      pv.dir = pv.tx > pv.x ? 1 : -1;
+      pv.x += speed * pv.dir;
+    } else if (Math.random() < .012) {
+      pv.tx = .04 + Math.random() * .92;               // 隨機散步，也順便防烙印
+    } else if (!sad() && Math.random() < .004) {
+      pv.hop = 8;
+    }
+    if (sad() && !pv.say && Math.random() < .002) say(pet.full < 25 ? '肚子餓了…' : '好無聊…');
+  }
+  pv.hearts = pv.hearts.filter(h => (h.life -= 1) > 0);
+  drawPet(zz);
+}
+
+function drawPet(zz) {
+  const W = pc.width, H = pc.height;
+  pg.clearRect(0, 0, W, H);
+  const grow = .75 + .25 * Math.min(1, (ageDays() - 1) / 7);         // 前一週慢慢長大
+  const P = Math.max(3, Math.floor(H / 15 * grow));
+  const sw = 20 * P, groundY = H - Math.max(6, H * .08);
+  const ox = Math.round(pv.x * (W - sw));
+  const hopPx = pv.hop ? Math.sin(pv.hop / 8 * Math.PI) * P * 3 : 0;
+  const oy = Math.round(groundY - 11 * P - hopPx);
+  pb = { x: ox, y: oy, w: sw, h: 11 * P };
+
+  // 地面
+  pg.fillStyle = '#111'; pg.fillRect(0, groundY, W, 1);
+  // 影子
+  pg.fillStyle = '#0d0d0d'; pg.fillRect(ox + 4 * P, groundY - 2, 13 * P, 2);
+
+  pg.globalAlpha = zz ? .6 : 1;
+  SHRIMP.forEach((row, y) => [...row].forEach((c, x) => { if (c !== '.') petPx(x, y, c, ox, oy, P); }));
+
+  // 腳：走路時左右交替
+  const walking = !zz && Math.abs(pv.x - pv.tx) > .004 && !pv.act;
+  const step = walking && Math.floor(pv.t / 3) % 2;
+  [[8, 13], [7, 12]][step ? 1 : 0].forEach(x => petPx(x, 10, 'F', ox, oy, P));
+
+  // 臉
+  const blink = !zz && pv.t % 45 < 2;
+  const happy = pv.act === 'play';
+  if (zz || blink) {
+    [13, 14, 16, 17].forEach(x => petPx(x, 5, 'E', ox, oy, P));
+  } else if (happy) {
+    [[13,5],[14,4],[15,5],[16,5],[17,4],[18,5]].forEach(([x, y]) => petPx(x, y, 'E', ox, oy, P));
+  } else {
+    [[14,4],[14,5],[17,4],[17,5]].forEach(([x, y]) => petPx(x, y, 'E', ox, oy, P));
+  }
+  if (!sad() && !zz) { petPx(13, 6, 'K', ox, oy, P); petPx(18, 6, 'K', ox, oy, P); }
+
+  if (pv.act === 'eat') {
+    if (Math.floor(pv.t / 3) % 2) [[15,6],[16,6],[15,7],[16,7]].forEach(([x, y]) => petPx(x, y, 'M', ox, oy, P));
+    else [[15,6],[16,6]].forEach(([x, y]) => petPx(x, y, 'E', ox, oy, P));
+  } else if (sad() && !zz) {
+    [[14,7],[15,6],[16,6],[17,7]].forEach(([x, y]) => petPx(x, y, 'E', ox, oy, P));
+    petPx(13, 6 + Math.floor(pv.t / 4) % 3, 'T', ox, oy, P);
+  } else if (happy) {
+    [[15,6],[16,6],[15,7],[16,7]].forEach(([x, y]) => petPx(x, y, 'M', ox, oy, P));
+  } else {
+    [[15,6],[16,6]].forEach(([x, y]) => petPx(x, y, 'E', ox, oy, P));
+  }
+  pg.globalAlpha = 1;
+
+  // 吃飯：嘴巴前面放一顆飯糰，越吃越小
+  if (pv.act === 'eat') {
+    const left = Math.ceil(pv.actT / 10);
+    const fx = pv.dir > 0 ? ox + sw + P : ox - 4 * P, fy = groundY - 3 * P;
+    for (let i = 0; i < left; i++) for (let j = 0; j < 3; j++) {
+      pg.fillStyle = j === 2 ? SC.N : SC.W; pg.fillRect(fx + i * P, fy + j * P, P, P);
+    }
+  }
+  // 愛心
+  pv.hearts.forEach(h => {
+    pg.globalAlpha = h.life / 15; pg.fillStyle = SC.H;
+    const hx = h.x, hy = h.y - (15 - h.life) * 2, s = Math.max(2, P / 2);
+    [[1,0],[3,0],[0,1],[1,1],[2,1],[3,1],[4,1],[1,2],[2,2],[3,2],[2,3]].forEach(([a, b]) => pg.fillRect(hx + a * s, hy + b * s, s, s));
+    pg.globalAlpha = 1;
+  });
+  // 睡覺的 Z
+  if (zz) {
+    const k = (pv.t % 30) / 30;
+    pg.globalAlpha = 1 - k; pg.fillStyle = '#777';
+    pg.font = `${Math.round(P * (2 + k * 1.5))}px monospace`;
+    pg.fillText('z', ox + (pv.dir > 0 ? sw : 0) + k * P * 2, oy - k * P * 4);
+    pg.globalAlpha = 1;
+  }
+  // 對話
+  if (pv.say) {
+    pg.font = `${Math.max(11, Math.round(P * 1.6))}px "Noto Sans TC", sans-serif`;
+    pg.fillStyle = '#aaa'; pg.textAlign = 'center';
+    pg.fillText(pv.say, Math.min(W - 40, Math.max(40, ox + sw / 2)), Math.max(14, oy - P * 1.5));
+    pg.textAlign = 'start';
+  }
+}
+
+function petPlay() {
+  if (sleeping()) return say('Zzz…別吵');
+  pv.act = 'play'; pv.actT = 15; pv.hop = 8;
+  pet.mood = clamp(pet.mood + 15); pet.energy = clamp(pet.energy - 3);
+  pv.hearts.push({ x: pb.x + pb.w / 2, y: pb.y, life: 15 });
+  say(['嘿嘿', '再一次！', '酥酥脆脆', '好開心'][Math.floor(Math.random() * 4)], 2);
+  store.set('pet', pet); renderPetInfo();
+}
+function petFeed() {
+  if (sleeping()) return say('睡覺中…');
+  if (pet.full > 95) return say('吃不下了');
+  pv.act = 'eat'; pv.actT = 30;
+  pet.full = clamp(pet.full + 35); pet.mood = clamp(pet.mood + 5);
+  say('好吃！');
+  store.set('pet', pet); renderPetInfo();
+}
+
+const hitPet = e => {
+  const r = pc.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, m = 12;
+  return x >= pb.x - m && x <= pb.x + pb.w + m && y >= pb.y - m && y <= pb.y + pb.h + m;
+};
+let feedTimer = null, petPress = false;
+pc.addEventListener('pointerdown', e => {
+  if ($('cal').classList.contains('on') || !hitPet(e)) return;   // 不是點炸蝦就交給主畫面處理
+  e.stopPropagation();
+  petPress = true;
+  feedTimer = setTimeout(() => { feedTimer = null; petFeed(); }, 600);
+});
+pc.addEventListener('pointerup', e => {
+  if (petPress) {
+    e.stopPropagation(); petPress = false;
+    if (feedTimer) { clearTimeout(feedTimer); feedTimer = null; petPlay(); }
+    return;
+  }
+  if (!sleeping() && !pv.act) {                                     // 點空地：叫牠走過去
+    const r = pc.getBoundingClientRect();
+    pv.tx = Math.min(1, Math.max(0, (e.clientX - r.left - pb.w / 2) / (r.width - pb.w)));
+  }
+});
+
+/* ---- 重新整理成 GitHub 上的最新版 ---- */
+async function hardRefresh() {
+  $('refresh').classList.add('spin');
+  try {
+    await Promise.all([location.href, 'manifest.webmanifest'].map(u => fetch(u, { cache: 'reload' })));
+  } catch (e) {}
+  location.reload();
+}
+$('refresh').addEventListener('pointerdown', e => e.stopPropagation());
+$('refresh').addEventListener('pointerup', e => e.stopPropagation());
+$('refresh').addEventListener('click', e => { e.stopPropagation(); hardRefresh(); });
+
 /* ---- 啟動 ---- */
 layout();
+petDecay(); setInterval(petDecay, 10e3);
+setInterval(petStep, 100);
 tick(); setInterval(tick, 1000);
 shift(); setInterval(shift, 60e3);
 keepAwake();
 locate().then(() => { loadWeather(); setInterval(loadWeather, CONFIG.weatherEveryMin * 60e3); });
 // 每天凌晨 4 點重新整理一次，順便載入 GitHub 上的新版本
-setInterval(() => { const d = new Date(); if (d.getHours() === 4 && d.getMinutes() === 0 && d.getSeconds() < 2) location.reload(); }, 1000);
+setInterval(() => { const d = new Date(); if (d.getHours() === 4 && d.getMinutes() === 0 && d.getSeconds() < 2) hardRefresh(); }, 1000);
 </script>
 </body>
 </html>
