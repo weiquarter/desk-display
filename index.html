@@ -54,7 +54,7 @@
   }
   #top { top: 0; }
   #bottom { bottom: 0; }
-  body.night .half { opacity: .35; }
+  body.night .half { opacity: var(--night-dim, .35); }
 
   /* 每個象限都是 container，字級用 cqh / cqw 跟著象限大小縮放 */
   .q { container-type: size; min-width: 0; position: relative; }
@@ -102,7 +102,7 @@
   #bottom { display: block; padding: 0; z-index: 3; pointer-events: none; }
   #petCanvas { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 2;
                image-rendering: pixelated; touch-action: none; transition: opacity 1.5s ease; }
-  body.night #petCanvas { opacity: .35; }
+  body.night #petCanvas { opacity: var(--night-dim, .35); }
   #corner { pointer-events: auto; }
   #petInfo {
     position: absolute; left: 3vw; top: 6%; font-size: 11px; color: #555; line-height: 1.6;
@@ -214,6 +214,16 @@
     <span></span>
     <span></span>
 
+    <span>夜間時段</span>
+    <select id="calNightS"></select>
+    <select id="calNightE"></select>
+    <span></span>
+
+    <span>夜間亮度</span>
+    <button data-act="dimDown">－</button>
+    <button data-act="dimUp">＋</button>
+    <span id="calDim"></span>
+
     <div class="wide">
       <span style="margin-right:auto;color:#888">拖曳紅線對準綠線；斜線區是底部保留</span>
       <button data-act="reset">重設</button>
@@ -232,14 +242,29 @@ const CONFIG = {
   lon: parseFloat(params.get('lon')) || 121.5654,
   name: params.get('name') || '台北',
   useGPS: !params.has('lat'),
-  night: (params.get('night') || '23-7').split('-').map(Number),
+  night: params.has('night') ? params.get('night').split('-').map(Number) : null,   // 沒給就用面板設定
   weatherEveryMin: 15,
 };
 
 /* 綠線位置：以「橫放、正向」時距離畫面頂端的百分比記錄，存在手機的 localStorage。
    手機轉 180 度時自動鏡像。 */
 // floor＝畫面最底下保留不用的高度（px），給手機支架擋住的部分
-const BAND_DEFAULT = { y: 50, w: 4, gap: 6, style: 'none', color: '#1fae4a', floor: 0, font: 'cubic' };
+// nightS / nightE：夜間開始、結束的整點（nightS = -1 代表關閉）；nightDim：夜間亮度 %
+const BAND_DEFAULT = { y: 50, w: 4, gap: 6, style: 'none', color: '#1fae4a', floor: 0, font: 'cubic',
+                       nightS: 23, nightE: 7, nightDim: 35 };
+let nightPreviewUntil = 0;
+
+/* 夜間判斷：畫面變暗、電子雞睡覺都看這裡。網址有 ?night= 時以網址為準 */
+function nightRange() {
+  if (CONFIG.night) return CONFIG.night;
+  const b = draft || band;
+  return [b.nightS ?? 23, b.nightE ?? 7];
+}
+function isNight() {
+  const [s, e] = nightRange(), h = new Date().getHours();
+  if (s < 0 || s === e) return false;
+  return s > e ? (h >= s || h < e) : (h >= s && h < e);
+}
 const FONT_STACK = {
   cubic: '"Cubic11", "Noto Sans TC", sans-serif',
   system: '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif',
@@ -273,6 +298,7 @@ function layout(b = band) {
   document.body.classList.toggle('font-cubic', font === 'cubic');
   fontStack = FONT_STACK[font];
   floorPx = b.floor || 0;
+  document.documentElement.style.setProperty('--night-dim', (b.nightDim ?? 35) / 100);
   $('bottom').style.bottom = floorPx + 'px';
   $('bottom').style.height = Math.max(0, H - botTop - floorPx) + 'px';
   $('floorZone').style.height = floorPx + 'px';
@@ -291,8 +317,8 @@ function tick() {
   const d = new Date();
   $('time').innerHTML = `${pad(d.getHours())}:${pad(d.getMinutes())}<span class="sec">${pad(d.getSeconds())}</span>`;
   $('date').innerHTML = `${d.getMonth()+1} 月 <b>${d.getDate()}</b> 日　星期${WEEK[d.getDay()]}`;
-  const [s, e] = CONFIG.night, h = d.getHours();
-  document.body.classList.toggle('night', s > e ? (h >= s || h < e) : (h >= s && h < e));
+  // 校正面板調亮度時，暫時顯示夜間效果讓你預覽
+  document.body.classList.toggle('night', isNight() || Date.now() < nightPreviewUntil);
 }
 
 /* ---- 防烙印：每分鐘隨機位移幾個像素（只在各自半邊內動，不會跨過綠線） ---- */
@@ -392,13 +418,15 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
 
 /* ---- 綠線校正 ---- */
-let draft = null;           // 校正中的暫存值
+var draft = null;           // 校正中的暫存值
 let pressTimer = null;
 
 function openCal() {
   draft = Object.assign({}, band);
   $('calStyle').value = draft.style;
   $('calFont').value = draft.font || 'cubic';
+  $('calNightS').value = draft.nightS ?? 23;
+  $('calNightE').value = draft.nightE ?? 7;
   $('calColor').value = draft.color;
   $('cal').classList.add('on');
   updateCal();
@@ -407,7 +435,9 @@ function closeCal(save) {
   if (save) { band = draft; store.set('band', band); }
   draft = null;
   $('cal').classList.remove('on');
+  nightPreviewUntil = 0;
   layout();
+  tick();
 }
 function updateCal() {
   const H = innerHeight;
@@ -421,6 +451,8 @@ function updateCal() {
   $('calPos').textContent = draft.y.toFixed(2) + '%';
   $('calW').textContent = draft.w.toFixed(1) + 'px';
   $('calFloor').textContent = (draft.floor || 0) + 'px';
+  $('calDim').textContent = (draft.nightDim ?? 35) + '%';
+  $('calNightE').disabled = (draft.nightS ?? 23) < 0;
   layout(draft);
 }
 // 一個實體像素換算成百分比，讓 ▲▼ 每次剛好移 1 個實體像素
@@ -434,15 +466,28 @@ $('panel').addEventListener('click', e => {
   if (act === 'down') draft.y += pxStep() * dir;
   if (act === 'thin') draft.w = Math.max(0.5, draft.w - 0.5);
   if (act === 'floorUp') draft.floor = Math.min(innerHeight * .25, (draft.floor || 0) + 4);
+  if (act === 'dimUp' || act === 'dimDown') {
+    draft.nightDim = Math.min(100, Math.max(10, (draft.nightDim ?? 35) + (act === 'dimUp' ? 5 : -5)));
+    nightPreviewUntil = Date.now() + 2500;           // 暫時變暗給你看效果
+    setTimeout(tick, 0); setTimeout(tick, 2600);
+  }
   if (act === 'floorDown') draft.floor = Math.max(0, (draft.floor || 0) - 4);
   if (act === 'thick') draft.w += 0.5;
-  if (act === 'reset') { draft = Object.assign({}, BAND_DEFAULT); $('calStyle').value = draft.style; $('calColor').value = draft.color; $('calFont').value = draft.font; }
+  if (act === 'reset') { draft = Object.assign({}, BAND_DEFAULT); $('calStyle').value = draft.style; $('calColor').value = draft.color; $('calFont').value = draft.font; $('calNightS').value = draft.nightS; $('calNightE').value = draft.nightE; }
   if (act === 'cancel') return closeCal(false);
   if (act === 'save') return closeCal(true);
   updateCal();
 });
 $('calStyle').addEventListener('change', e => { draft.style = e.target.value; updateCal(); });
 $('calFont').addEventListener('change', e => { draft.font = e.target.value; updateCal(); });
+// 夜間時段選單：0～23 點，開始時間多一個「關閉」
+for (const [id, off] of [['calNightS', true], ['calNightE', false]]) {
+  const sel = $(id);
+  if (off) sel.add(new Option('關閉', -1));
+  for (let h = 0; h < 24; h++) sel.add(new Option((id === 'calNightS' ? '從 ' : '到 ') + h + ' 點', h));
+}
+$('calNightS').addEventListener('change', e => { draft.nightS = +e.target.value; updateCal(); tick(); });
+$('calNightE').addEventListener('change', e => { draft.nightE = +e.target.value; updateCal(); tick(); });
 $('calColor').addEventListener('input', e => { draft.color = e.target.value; updateCal(); });
 
 // 拖曳紅線
@@ -515,10 +560,6 @@ let pb = { x: 0, y: 0, w: 0, h: 0 };          // 炸蝦目前在畫面上的範�
 const pc = $('petCanvas'), pg = pc.getContext('2d');
 const clamp = v => Math.max(0, Math.min(100, v));
 
-function isNight() {
-  const [s, e] = CONFIG.night, h = new Date().getHours();
-  return s > e ? (h >= s || h < e) : (h >= s && h < e);
-}
 const sleeping = () => isNight();
 const sad = () => pet.full < 25 || pet.mood < 25;
 const ageDays = () => Math.floor((Date.now() - pet.born) / 864e5) + 1;
