@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<title>桌面資訊顯示器</title>
+<style>
+  :root {
+    --fg: #e8e8e8;
+    --dim: #8a8a8a;
+    --accent: #7cc4ff;
+    --warm: #ffb86b;
+    --line: #222;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: #000;           /* AMOLED 純黑：省電、黑色像素不發光 */
+    color: var(--fg);
+    font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+    overflow: hidden;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* 整個畫面會定時微幅位移，避免 OLED 烙印 */
+  #stage {
+    position: absolute; inset: 0;
+    padding: 3vh 4vw;
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: 3vw;
+    transition: transform 2s ease, opacity 1.5s ease;
+  }
+  body.night #stage { opacity: .35; }
+
+  /* ---- 左：時間 ---- */
+  .left { display: flex; flex-direction: column; justify-content: center; }
+  #time {
+    font-size: min(24vw, 34vh);
+    font-weight: 200;
+    line-height: .95;
+    letter-spacing: -.02em;
+    font-variant-numeric: tabular-nums;
+  }
+  #time .sec { font-size: .28em; color: var(--dim); margin-left: .15em; vertical-align: .9em; }
+  #date { font-size: min(3.6vw, 6vh); color: var(--dim); margin-top: 1.5vh; }
+  #date b { color: var(--fg); font-weight: 400; }
+
+  /* ---- 右：天氣 ---- */
+  .right { display: flex; flex-direction: column; justify-content: center; gap: 2.2vh; min-width: 0; }
+  .now { display: flex; align-items: center; gap: 2vw; }
+  #nowIcon { font-size: min(10vw, 16vh); line-height: 1; }
+  #nowTemp { font-size: min(9vw, 14vh); font-weight: 300; line-height: 1; }
+  #nowTemp small { font-size: .4em; color: var(--dim); }
+  .nowMeta { font-size: min(2.2vw, 3.6vh); color: var(--dim); line-height: 1.5; }
+  .nowMeta b { color: var(--fg); font-weight: 400; }
+  #place { font-size: min(2.2vw, 3.6vh); color: var(--accent); }
+
+  .hours { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 1.5vh; }
+  .hours div { text-align: center; font-size: min(1.9vw, 3.2vh); color: var(--dim); }
+  .hours .i { font-size: 1.6em; display: block; margin: .3vh 0; }
+  .hours .t { color: var(--fg); }
+  .hours .p { color: var(--accent); font-size: .85em; }
+
+  .days { display: grid; gap: .8vh; border-top: 1px solid var(--line); padding-top: 1.5vh; }
+  .day { display: grid; grid-template-columns: 3.2em 1.8em 1fr 3.5em; align-items: center; gap: .8vw; font-size: min(2vw, 3.4vh); }
+  .day .n { color: var(--dim); }
+  .day .rng { color: var(--fg); text-align: right; white-space: nowrap; }
+  .day .bar { height: .35em; border-radius: 1em; background: #1a1a1a; position: relative; }
+  .day .bar i { position: absolute; top: 0; bottom: 0; border-radius: 1em; background: linear-gradient(90deg, var(--accent), var(--warm)); }
+  .day .rain { color: var(--accent); font-size: .85em; text-align: right; }
+
+  #status { position: absolute; right: 2vw; bottom: 1.5vh; font-size: 11px; color: #444; }
+
+  /* 直立時改上下排 */
+  @media (orientation: portrait) {
+    #stage { grid-template-columns: 1fr; grid-template-rows: auto 1fr; padding: 6vh 6vw; }
+    #time { font-size: 26vw; }
+    #date { font-size: 5vw; }
+    #nowIcon { font-size: 16vw; } #nowTemp { font-size: 14vw; }
+    .nowMeta, #place { font-size: 3.6vw; }
+    .hours div { font-size: 3.2vw; } .day { font-size: 3.8vw; }
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <section class="left">
+    <div id="time">--:--</div>
+    <div id="date"></div>
+  </section>
+  <section class="right">
+    <div id="place">定位中…</div>
+    <div class="now">
+      <div id="nowIcon">·</div>
+      <div>
+        <div id="nowTemp">--<small>°C</small></div>
+        <div class="nowMeta" id="nowMeta"></div>
+      </div>
+    </div>
+    <div class="hours" id="hours"></div>
+    <div class="days" id="days"></div>
+  </section>
+</div>
+<div id="status"></div>
+
+<script>
+/* ======== 設定 ========
+   網址參數可覆蓋：index.html?lat=25.03&lon=121.56&name=台北
+   night=23-7 表示 23 點到 7 點自動調暗 */
+const params = new URLSearchParams(location.search);
+const CONFIG = {
+  lat: parseFloat(params.get('lat')) || 25.0330,
+  lon: parseFloat(params.get('lon')) || 121.5654,
+  name: params.get('name') || '台北',
+  useGPS: !params.has('lat'),
+  night: (params.get('night') || '23-7').split('-').map(Number),
+  weatherEveryMin: 15,
+};
+
+const WEEK = ['日','一','二','三','四','五','六'];
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+
+/* ---- 時鐘 ---- */
+function tick() {
+  const d = new Date();
+  $('time').innerHTML = `${pad(d.getHours())}:${pad(d.getMinutes())}<span class="sec">${pad(d.getSeconds())}</span>`;
+  $('date').innerHTML = `${d.getFullYear()} 年 <b>${d.getMonth()+1} 月 ${d.getDate()} 日</b>　星期${WEEK[d.getDay()]}`;
+  const [s, e] = CONFIG.night, h = d.getHours();
+  document.body.classList.toggle('night', s > e ? (h >= s || h < e) : (h >= s && h < e));
+}
+
+/* ---- 防烙印：每分鐘隨機位移幾個像素 ---- */
+function shift() {
+  const x = Math.round((Math.random() - .5) * 24);
+  const y = Math.round((Math.random() - .5) * 16);
+  $('stage').style.transform = `translate(${x}px, ${y}px)`;
+}
+
+/* ---- 天氣代碼（WMO）對照 ---- */
+function wx(code, isDay = 1) {
+  const m = {
+    0: [isDay ? '☀️' : '🌙', '晴'], 1: [isDay ? '🌤️' : '🌙', '晴時多雲'], 2: ['⛅', '多雲'], 3: ['☁️', '陰'],
+    45: ['🌫️', '霧'], 48: ['🌫️', '霧凇'],
+    51: ['🌦️', '毛毛雨'], 53: ['🌦️', '毛毛雨'], 55: ['🌧️', '濃毛毛雨'],
+    61: ['🌧️', '小雨'], 63: ['🌧️', '中雨'], 65: ['🌧️', '大雨'],
+    66: ['🌧️', '凍雨'], 67: ['🌧️', '凍雨'],
+    71: ['🌨️', '小雪'], 73: ['🌨️', '中雪'], 75: ['❄️', '大雪'], 77: ['🌨️', '霰'],
+    80: ['🌦️', '陣雨'], 81: ['🌧️', '陣雨'], 82: ['⛈️', '強陣雨'],
+    85: ['🌨️', '陣雪'], 86: ['❄️', '強陣雪'],
+    95: ['⛈️', '雷雨'], 96: ['⛈️', '雷雨冰雹'], 99: ['⛈️', '強雷雨冰雹'],
+  };
+  return m[code] || ['·', '—'];
+}
+
+function aqiLabel(v) {
+  if (v == null) return '';
+  if (v <= 50) return '良好'; if (v <= 100) return '普通'; if (v <= 150) return '對敏感族群不健康';
+  if (v <= 200) return '不健康'; return '非常不健康';
+}
+
+/* ---- 取天氣（Open-Meteo，免金鑰） ---- */
+async function loadWeather() {
+  const { lat, lon } = CONFIG;
+  const wUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
+    + `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m`
+    + `&hourly=temperature_2m,weather_code,precipitation_probability,is_day`
+    + `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset`
+    + `&timezone=auto&forecast_days=5`;
+  const aUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=us_aqi,pm2_5&timezone=auto`;
+  try {
+    const [w, a] = await Promise.all([
+      fetch(wUrl).then(r => r.json()),
+      fetch(aUrl).then(r => r.json()).catch(() => null),
+    ]);
+    render(w, a);
+    $('status').textContent = `更新於 ${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
+  } catch (e) {
+    $('status').textContent = '天氣更新失敗，稍後重試';
+  }
+}
+
+function render(w, a) {
+  const c = w.current;
+  const [icon, text] = wx(c.weather_code, c.is_day);
+  $('place').textContent = CONFIG.name;
+  $('nowIcon').textContent = icon;
+  $('nowTemp').innerHTML = `${Math.round(c.temperature_2m)}<small>°C</small>`;
+  const sr = w.daily.sunrise[0].slice(11), ss = w.daily.sunset[0].slice(11);
+  const aqi = a?.current?.us_aqi;
+  $('nowMeta').innerHTML =
+    `<b>${text}</b>　體感 ${Math.round(c.apparent_temperature)}°<br>`
+    + `濕度 ${c.relative_humidity_2m}%　風速 ${Math.round(c.wind_speed_10m)} km/h<br>`
+    + (aqi != null ? `AQI <b>${Math.round(aqi)}</b> ${aqiLabel(aqi)}　` : '')
+    + `☀ ${sr}　☾ ${ss}`;
+
+  // 未來 6 個時段（每 2 小時）
+  const nowIdx = w.hourly.time.findIndex(t => new Date(t) > new Date()) ;
+  let html = '';
+  for (let k = 0; k < 6; k++) {
+    const i = nowIdx + k * 2;
+    if (i < 0 || i >= w.hourly.time.length) break;
+    const h = w.hourly.time[i].slice(11, 13);
+    html += `<div>${h} 時<span class="i">${wx(w.hourly.weather_code[i], w.hourly.is_day[i])[0]}</span>`
+      + `<span class="t">${Math.round(w.hourly.temperature_2m[i])}°</span><br>`
+      + `<span class="p">${w.hourly.precipitation_probability[i] ?? 0}%</span></div>`;
+  }
+  $('hours').innerHTML = html;
+
+  // 未來 4 天
+  const D = w.daily;
+  const lo = Math.min(...D.temperature_2m_min.slice(0, 4)), hi = Math.max(...D.temperature_2m_max.slice(0, 4));
+  const span = Math.max(hi - lo, 1);
+  $('days').innerHTML = D.time.slice(0, 4).map((t, i) => {
+    const d = new Date(t + 'T00:00');
+    const name = i === 0 ? '今天' : i === 1 ? '明天' : '週' + WEEK[d.getDay()];
+    const mn = D.temperature_2m_min[i], mx = D.temperature_2m_max[i];
+    const L = (mn - lo) / span * 100, W = (mx - mn) / span * 100;
+    return `<div class="day"><span class="n">${name}</span><span>${wx(D.weather_code[i])[0]}</span>`
+      + `<span class="bar"><i style="left:${L}%;width:${Math.max(W, 4)}%"></i></span>`
+      + `<span class="rng">${Math.round(mn)}° / ${Math.round(mx)}°</span></div>`;
+  }).join('');
+}
+
+/* ---- 定位（可用時才用；失敗就用預設城市） ---- */
+function locate() {
+  return new Promise(res => {
+    if (!CONFIG.useGPS || !navigator.geolocation) return res();
+    navigator.geolocation.getCurrentPosition(p => {
+      CONFIG.lat = p.coords.latitude; CONFIG.lon = p.coords.longitude; CONFIG.name = '目前位置';
+      res();
+    }, () => res(), { timeout: 8000, maximumAge: 3600e3 });
+  });
+}
+
+/* ---- 螢幕常亮 + 點一下全螢幕 ---- */
+let wakeLock = null;
+async function keepAwake() {
+  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+document.addEventListener('click', () => {
+  keepAwake();
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+});
+
+/* ---- 啟動 ---- */
+tick(); setInterval(tick, 1000);
+shift(); setInterval(shift, 60e3);
+keepAwake();
+locate().then(() => { loadWeather(); setInterval(loadWeather, CONFIG.weatherEveryMin * 60e3); });
+// 每天凌晨 4 點重新整理一次，避免長時間運作累積問題
+setInterval(() => { const d = new Date(); if (d.getHours() === 4 && d.getMinutes() === 0 && d.getSeconds() < 2) location.reload(); }, 1000);
+</script>
+</body>
+</html>
