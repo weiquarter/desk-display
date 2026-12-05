@@ -39,6 +39,7 @@
     -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
+    -webkit-text-size-adjust: 100%; text-size-adjust: 100%;   /* 避免手機自動放大文字 */
   }
 
   /* ===== 版面：上下兩半，中間空出綠線的位置 =====
@@ -136,18 +137,23 @@
                border-top: 2px dashed #ffb86b;
                background: repeating-linear-gradient(45deg, rgba(255,184,107,.18) 0 6px, transparent 6px 12px); }
   #guide::before { content: ''; position: absolute; left: 0; right: 0; top: -20px; bottom: -20px; } /* 加大觸控範圍 */
+  /* 面板雙欄排列，橫放手機的高度才放得下；真的放不下時可捲動 */
   #panel {
     position: absolute; left: 50%; transform: translateX(-50%);
-    background: rgba(20,20,20,.95); border: 1px solid #333; border-radius: 12px;
-    padding: 10px 14px; font-size: 13px; color: #ddd;
-    display: grid; grid-template-columns: auto auto auto auto; gap: 6px 10px; align-items: center;
+    width: max-content; max-width: 96vw; max-height: calc(100vh - 16px); overflow-y: auto;
+    background: rgba(20,20,20,.95); border: 1px solid #333; border-radius: 10px;
+    padding: 8px 12px; font-size: 12px; color: #ddd;
+    display: grid; grid-template-columns: auto auto; gap: 6px 18px; align-items: center;
   }
+  #panel .row { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  #panel .row > b { font-weight: normal; color: #999; min-width: 4.5em; }
+  #panel .row > i { font-style: normal; min-width: 3.6em; color: #7cc4ff; }
   #panel button, #panel select {
     background: #2a2a2a; color: #eee; border: 1px solid #444; border-radius: 6px;
-    padding: 4px 10px; font-size: 13px;
+    padding: 3px 9px; font-size: 12px; line-height: 1.3;
   }
-  #panel .wide { grid-column: span 4; display: flex; gap: 8px; justify-content: flex-end; }
-  #panel input[type=color] { width: 36px; height: 26px; border: none; background: none; }
+  #panel .wide { grid-column: span 2; display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  #panel input[type=color] { width: 28px; height: 22px; border: none; background: none; padding: 0; }
 </style>
 </head>
 <body>
@@ -182,50 +188,30 @@
   <div id="guide"></div>
   <div id="floorZone"></div>
   <div id="panel">
-    <span>位置</span>
-    <button data-act="up">▲ 上移</button>
-    <button data-act="down">▼ 下移</button>
-    <span id="calPos"></span>
+    <div class="row"><b>綠線位置</b><button data-act="up">▲</button><button data-act="down">▼</button><i id="calPos"></i></div>
+    <div class="row"><b>遮罩寬度</b><button data-act="thin">－</button><button data-act="thick">＋</button><i id="calW"></i></div>
 
-    <span>遮罩寬度</span>
-    <button data-act="thin">－</button>
-    <button data-act="thick">＋</button>
-    <span id="calW"></span>
+    <div class="row"><b>遮罩樣式</b>
+      <select id="calStyle">
+        <option value="none">純黑（只避開）</option>
+        <option value="solid">實線（蓋過綠線）</option>
+        <option value="glow">柔光分隔線</option>
+      </select>
+      <input type="color" id="calColor">
+    </div>
+    <div class="row"><b>底部保留</b><button data-act="floorDown">－</button><button data-act="floorUp">＋</button><i id="calFloor"></i></div>
 
-    <span>底部保留</span>
-    <button data-act="floorDown">－</button>
-    <button data-act="floorUp">＋</button>
-    <span id="calFloor"></span>
+    <div class="row"><b>夜間時段</b><select id="calNightS"></select><select id="calNightE"></select></div>
+    <div class="row"><b>夜間亮度</b><button data-act="dimDown">－</button><button data-act="dimUp">＋</button><i id="calDim"></i></div>
 
-    <span>樣式</span>
-    <select id="calStyle">
-      <option value="none">純黑（只避開）</option>
-      <option value="solid">實線（蓋過綠線）</option>
-      <option value="glow">柔光分隔線</option>
-    </select>
-    <input type="color" id="calColor">
-    <span></span>
-
-    <span>字型</span>
-    <select id="calFont">
-      <option value="cubic">俐方體（像素）</option>
-      <option value="system">系統黑體</option>
-    </select>
-    <span></span>
-    <span></span>
-
-    <span>夜間時段</span>
-    <select id="calNightS"></select>
-    <select id="calNightE"></select>
-    <span></span>
-
-    <span>夜間亮度</span>
-    <button data-act="dimDown">－</button>
-    <button data-act="dimUp">＋</button>
-    <span id="calDim"></span>
-
+    <div class="row"><b>字型</b>
+      <select id="calFont">
+        <option value="cubic">俐方體（像素）</option>
+        <option value="system">系統黑體</option>
+      </select>
+    </div>
     <div class="wide">
-      <span style="margin-right:auto;color:#888">拖曳紅線對準綠線；斜線區是底部保留</span>
+      <span style="margin-right:auto;color:#777">拖曳紅線對準綠線</span>
       <button data-act="reset">重設</button>
       <button data-act="cancel">取消</button>
       <button data-act="save">儲存</button>
