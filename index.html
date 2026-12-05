@@ -86,8 +86,12 @@
   .hours .p { color: var(--accent); font-size: .85em; }
 
   /* ---- 第三＋四象限：電子雞活動範圍 ---- */
-  #bottom { display: block; padding: 0; }
-  #petCanvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+  /* 畫布蓋滿全畫面，炸蝦才能被拖到上半部；下半部的文字疊在畫布上面但不擋觸控 */
+  #bottom { display: block; padding: 0; z-index: 3; pointer-events: none; }
+  #petCanvas { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 2;
+               image-rendering: pixelated; touch-action: none; transition: opacity 1.5s ease; }
+  body.night #petCanvas { opacity: .35; }
+  #corner { pointer-events: auto; }
   #petInfo {
     position: absolute; left: 3vw; top: 6%; font-size: 11px; color: #555; line-height: 1.6;
     pointer-events: none;
@@ -95,8 +99,8 @@
   #petInfo .bar { width: 60px; height: 3px; background: #151515; border-radius: 2px; display: inline-block; vertical-align: middle; margin-left: 4px; }
   #petInfo .bar i { display: block; height: 3px; border-radius: 2px; }
 
-  /* 右下角：更新時間＋重新整理 */
-  #corner { position: absolute; right: 1.5vw; bottom: 1vh; display: flex; align-items: center; gap: 6px; }
+  /* 第四象限右上角：更新時間＋重新整理 */
+  #corner { position: absolute; right: 3vw; top: 6%; display: flex; align-items: center; gap: 6px; }
   #status { font-size: 10px; color: #333; }
   #refresh {
     width: 28px; height: 28px; border-radius: 50%; border: 1px solid #222; background: transparent;
@@ -148,8 +152,8 @@
 
 <div id="band"></div>
 
+<canvas id="petCanvas"></canvas>
 <div id="bottom" class="half">
-  <canvas id="petCanvas"></canvas>
   <div id="petInfo"></div>
   <div id="corner">
     <span id="status"></span>
@@ -439,9 +443,24 @@ const SHRIMP = [               // 面向右（右邊是頭、左邊是尾巴）
 ];
 const SC = { X:'#5a2e0c', O:'#e39a35', o:'#f7c96b', d:'#b86a1c', R:'#e2463c', r:'#ff8a66',
              E:'#1a1a1a', K:'#ff8f8f', M:'#9c2f2a', T:'#7cc4ff', F:'#5a2e0c', H:'#ff6b81', W:'#f4f4f4', N:'#2b4a2f' };
+/* 外部角色圖：pet/sprite.png，正方形格子由左到右排成一列。
+   11 格完整版或 6 格簡易版都可以，找不到圖就用內建炸蝦。 */
+const sprite = { img: null, F: 16, n: 0 };
+// 11 格的狀態編號 → 6 格版要用哪一格
+const SIX_MAP = [0, 0, 0, 1, 2, 2, 2, 0, 3, 4, 5];
+(() => {
+  const im = new Image();
+  im.onload = () => {
+    const n = Math.floor(im.width / im.height);
+    if (n >= 11 || n === 6) Object.assign(sprite, { img: im, F: im.height, n });
+  };
+  im.src = 'pet/sprite.png?v=' + Date.now();
+})();
+
 const PET_DEFAULT = () => ({ full: 80, mood: 80, energy: 80, born: Date.now(), last: Date.now(), name: '炸蝦' });
 let pet = Object.assign(PET_DEFAULT(), store.get('pet'));
-const pv = { x: .5, tx: .5, dir: 1, hop: 0, act: null, actT: 0, say: '', sayT: 0, t: 0, hearts: [] };
+const pv = { x: .5, tx: .5, dir: 1, hop: 0, act: null, actT: 0, say: '', sayT: 0, t: 0, hearts: [],
+             y: 0, vy: 0, vx: 0, drag: null, span: 1, gy: 0, sh: 0, fallFrom: 0 };   // y＝離地高度
 let pb = { x: 0, y: 0, w: 0, h: 0 };          // 炸蝦目前在畫面上的範圍（點擊判定用）
 const pc = $('petCanvas'), pg = pc.getContext('2d');
 const clamp = v => Math.max(0, Math.min(100, v));
@@ -474,10 +493,12 @@ function renderPetInfo() {
 
 function say(text, sec = 3) { pv.say = text; pv.sayT = sec * 10; }
 
+// 畫布蓋滿整個畫面（才能拖到上半部），角色大小則以下半部的高度為準
+let petHalfH = 200;
 function resizePet() {
-  const r = $('bottom').getBoundingClientRect();
-  pc.width = Math.max(1, Math.round(r.width));
-  pc.height = Math.max(1, Math.round(r.height));
+  pc.width = innerWidth;
+  pc.height = innerHeight;
+  petHalfH = Math.max(60, $('bottom').getBoundingClientRect().height);
 }
 
 function petPx(x, y, c, ox, oy, P) {
@@ -486,14 +507,17 @@ function petPx(x, y, c, ox, oy, P) {
   pg.fillRect(ox + col * P, oy + y * P, P, P);
 }
 
-function petStep() {
+const airborne = () => pv.drag?.moved || pv.y > 0;
+
+// 每 100ms 一次：行為邏輯
+function petLogic() {
   pv.t++;
   const zz = sleeping();
   if (pv.actT > 0 && --pv.actT === 0) pv.act = null;
   if (pv.sayT > 0 && --pv.sayT === 0) pv.say = '';
   pv.hop = Math.max(0, pv.hop - 1);
 
-  if (!zz && !pv.act) {
+  if (!zz && !pv.act && !airborne()) {
     const speed = (sad() || pet.energy < 20 ? .0012 : .0025);
     if (Math.abs(pv.x - pv.tx) > .004) {
       pv.dir = pv.tx > pv.x ? 1 : -1;
@@ -506,36 +530,91 @@ function petStep() {
     if (sad() && !pv.say && Math.random() < .002) say(pet.full < 25 ? '肚子餓了…' : '好無聊…');
   }
   pv.hearts = pv.hearts.filter(h => (h.life -= 1) > 0);
-  drawPet(zz);
+}
+
+// 每 33ms 一次：重力與繪圖（只有在空中或被拖曳時才需要這麼密，其他時候每 3 格畫一次）
+let frameN = 0;
+function petFrame() {
+  frameN++;
+  if (frameN % 3 === 0) petLogic();
+  if (!pv.drag?.moved && (pv.y > 0 || pv.vy)) {
+    const g = pc.height / 400;                          // 重力，依螢幕大小調整
+    pv.vy -= g;
+    pv.y += pv.vy;
+    pv.x += pv.vx / Math.max(1, pv.span);
+    if (pv.x < 0 || pv.x > 1) { pv.x = Math.min(1, Math.max(0, pv.x)); pv.vx *= -.5; }  // 撞牆反彈
+    pv.vx *= .985;
+    const ceil = pv.gy - pv.sh;                         // 撞到畫面頂端就彈回來
+    if (pv.y > ceil) { pv.y = ceil; pv.vy = -Math.abs(pv.vy) * .3; }
+    pv.fallFrom = Math.max(pv.fallFrom, pv.y);
+    if (pv.y <= 0) {                                    // 落地
+      pv.y = 0;
+      if (pv.vy < -g * 6) { pv.vy *= -.35; pv.vx *= .6; }   // 彈一下
+      else {
+        pv.vy = 0; pv.vx = 0; pv.tx = pv.x;
+        if (pv.act === 'drag') { pv.act = null; pv.actT = 0; }
+        if (pv.fallFrom > petHalfH) say(sleeping() ? 'Zzz…？' : '好暈…', 2);
+        pv.fallFrom = 0;
+      }
+    }
+  } else if (frameN % 3) return;                       // 地面上：維持每 100ms 畫一次
+  drawPet(sleeping());
 }
 
 function drawPet(zz) {
-  const W = pc.width, H = pc.height;
-  pg.clearRect(0, 0, W, H);
+  const W = pc.width, H = petHalfH, FH = pc.height;
+  pg.clearRect(0, 0, W, FH);
   const grow = .75 + .25 * Math.min(1, (ageDays() - 1) / 7);         // 前一週慢慢長大
-  const P = Math.max(3, Math.floor(H / 15 * grow));
-  const sw = 20 * P, groundY = H - Math.max(6, H * .08);
+  const groundY = FH - Math.max(6, H * .08);
+  let P, sw, sh;
+  if (sprite.img) {
+    // 外部角色圖：整數倍放大，維持像素銳利
+    const s = Math.max(1, Math.floor(H * .72 * grow / sprite.F));
+    sw = sh = sprite.F * s; P = Math.max(3, Math.round(sw / 16));
+  } else {
+    P = Math.max(3, Math.floor(H / 15 * grow));
+    sw = 20 * P; sh = 11 * P;
+  }
   const ox = Math.round(pv.x * (W - sw));
   const hopPx = pv.hop ? Math.sin(pv.hop / 8 * Math.PI) * P * 3 : 0;
-  const oy = Math.round(groundY - 11 * P - hopPx);
-  pb = { x: ox, y: oy, w: sw, h: 11 * P };
+  const oy = Math.round(groundY - sh - hopPx - pv.y);
+  pb = { x: ox, y: oy, w: sw, h: sh };
+  pv.span = W - sw; pv.gy = groundY; pv.sh = sh;
 
   // 地面
   pg.fillStyle = '#111'; pg.fillRect(0, groundY, W, 1);
   // 影子
-  pg.fillStyle = '#0d0d0d'; pg.fillRect(ox + 4 * P, groundY - 2, 13 * P, 2);
+  pg.fillStyle = '#0d0d0d'; pg.fillRect(ox + sw * .2, groundY - 2, sw * .65, 2);
 
+  const walking = !zz && Math.abs(pv.x - pv.tx) > .004 && !pv.act;
+  const blink = !zz && pv.t % 45 < 2;
   pg.globalAlpha = zz ? .6 : 1;
+
+  if (sprite.img) {
+    // 依狀態挑格子（11 格版順序見 pet/README.md）
+    let f;
+    if (zz) f = 5 + Math.floor(pv.t / 10) % 2;
+    else if (pv.act === 'eat') f = 7 + Math.floor(pv.t / 3) % 2;
+    else if (pv.act === 'play' || pv.act === 'drag') f = 9;
+    else if (sad()) f = 10;
+    else if (walking) f = 2 + Math.floor(pv.t / 3) % 2;
+    else if (blink) f = 4;
+    else f = Math.floor(pv.t / 8) % 2;
+    if (sprite.n < 11) f = SIX_MAP[f];                 // 只畫 6 格的簡易版
+    pg.imageSmoothingEnabled = false;
+    pg.save();
+    if (pv.dir < 0) { pg.translate(ox + sw, oy); pg.scale(-1, 1); } else pg.translate(ox, oy);
+    pg.drawImage(sprite.img, f * sprite.F, 0, sprite.F, sprite.F, 0, 0, sw, sh);
+    pg.restore();
+  } else {
   SHRIMP.forEach((row, y) => [...row].forEach((c, x) => { if (c !== '.') petPx(x, y, c, ox, oy, P); }));
 
   // 腳：走路時左右交替
-  const walking = !zz && Math.abs(pv.x - pv.tx) > .004 && !pv.act;
   const step = walking && Math.floor(pv.t / 3) % 2;
   [[8, 13], [7, 12]][step ? 1 : 0].forEach(x => petPx(x, 10, 'F', ox, oy, P));
 
   // 臉
-  const blink = !zz && pv.t % 45 < 2;
-  const happy = pv.act === 'play';
+  const happy = pv.act === 'play' || pv.act === 'drag';
   if (zz || blink) {
     [13, 14, 16, 17].forEach(x => petPx(x, 5, 'E', ox, oy, P));
   } else if (happy) {
@@ -556,6 +635,7 @@ function drawPet(zz) {
   } else {
     [[15,6],[16,6]].forEach(([x, y]) => petPx(x, y, 'E', ox, oy, P));
   }
+  }  // 內建炸蝦結束
   pg.globalAlpha = 1;
 
   // 吃飯：嘴巴前面放一顆飯糰，越吃越小
@@ -611,24 +691,60 @@ const hitPet = e => {
   const r = pc.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, m = 12;
   return x >= pb.x - m && x <= pb.x + pb.w + m && y >= pb.y - m && y <= pb.y + pb.h + m;
 };
-let feedTimer = null, petPress = false;
+/* 點炸蝦＝陪玩；長按不動＝餵食；按住拖曳＝抓起來，放手後受重力掉回地面（甩出去會飛） */
+let feedTimer = null;
 pc.addEventListener('pointerdown', e => {
   if ($('cal').classList.contains('on') || !hitPet(e)) return;   // 不是點炸蝦就交給主畫面處理
   e.stopPropagation();
-  petPress = true;
-  feedTimer = setTimeout(() => { feedTimer = null; petFeed(); }, 600);
+  pc.setPointerCapture(e.pointerId);
+  pv.drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, offX: e.clientX - pb.x, offY: e.clientY - pb.y,
+              moved: false, lx: e.clientX, ly: e.clientY, lt: performance.now(), vx: 0, vy: 0 };
+  feedTimer = setTimeout(() => { feedTimer = null; if (pv.drag && !pv.drag.moved) petFeed(); }, 600);
 });
+pc.addEventListener('pointermove', e => {
+  const d = pv.drag;
+  if (!d || d.id !== e.pointerId) return;
+  e.stopPropagation();
+  if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 8) {
+    d.moved = true;
+    clearTimeout(feedTimer); feedTimer = null;
+    pv.act = 'drag'; pv.actT = 0; pv.vx = pv.vy = 0; pv.hop = 0;
+    say(sleeping() ? 'Zzz…？' : ['哇！', '放我下來～', '飛起來了'][Math.floor(Math.random() * 3)], 2);
+  }
+  if (!d.moved) return;
+  const now = performance.now(), dt = Math.max(1, now - d.lt);
+  d.vx = d.vx * .5 + (e.clientX - d.lx) / dt * 33 * .5;           // 換算成每格（33ms）的速度
+  d.vy = d.vy * .5 + (e.clientY - d.ly) / dt * 33 * .5;
+  d.lx = e.clientX; d.ly = e.clientY; d.lt = now;
+  const left = e.clientX - d.offX, top = e.clientY - d.offY;
+  pv.x = Math.min(1, Math.max(0, left / Math.max(1, pv.span)));
+  pv.y = Math.max(0, Math.min(pv.gy - pv.sh, pv.gy - pv.sh - top));
+  if (Math.abs(d.vx) > 1) pv.dir = d.vx > 0 ? 1 : -1;
+  pv.fallFrom = Math.max(pv.fallFrom, pv.y);
+});
+function endDrag(e) {
+  const d = pv.drag;
+  if (!d || d.id !== e.pointerId) return false;
+  pv.drag = null;
+  if (d.moved) {                                     // 放手：帶著甩出去的速度掉下來
+    const cap = pc.height / 25;
+    pv.vx = Math.max(-cap, Math.min(cap, d.vx));
+    pv.vy = Math.max(-cap, Math.min(cap, -d.vy));
+    pv.fallFrom = pv.y;
+    if (pv.y <= 0 && Math.abs(pv.vy) < 1) { pv.act = null; pv.vx = 0; pv.tx = pv.x; }
+  } else if (feedTimer) {                            // 沒動、沒到長按時間：陪玩
+    clearTimeout(feedTimer); feedTimer = null; petPlay();
+  }
+  return true;
+}
 pc.addEventListener('pointerup', e => {
-  if (petPress) {
-    e.stopPropagation(); petPress = false;
-    if (feedTimer) { clearTimeout(feedTimer); feedTimer = null; petPlay(); }
-    return;
-  }
-  if (!sleeping() && !pv.act) {                                     // 點空地：叫牠走過去
-    const r = pc.getBoundingClientRect();
-    pv.tx = Math.min(1, Math.max(0, (e.clientX - r.left - pb.w / 2) / (r.width - pb.w)));
+  if (endDrag(e)) { e.stopPropagation(); return; }
+  // 點下半部的空地：叫牠走過去
+  if (!sleeping() && !pv.act && !airborne() && e.clientY > pv.gy - petHalfH) {
+    pv.tx = Math.min(1, Math.max(0, (e.clientX - pb.w / 2) / Math.max(1, pv.span)));
   }
 });
+pc.addEventListener('pointercancel', e => { endDrag(e); });
 
 /* ---- 重新整理成 GitHub 上的最新版 ---- */
 async function hardRefresh() {
@@ -645,7 +761,7 @@ $('refresh').addEventListener('click', e => { e.stopPropagation(); hardRefresh()
 /* ---- 啟動 ---- */
 layout();
 petDecay(); setInterval(petDecay, 10e3);
-setInterval(petStep, 100);
+setInterval(petFrame, 33);
 tick(); setInterval(tick, 1000);
 shift(); setInterval(shift, 60e3);
 keepAwake();
