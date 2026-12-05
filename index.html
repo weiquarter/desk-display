@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
 <title>桌面資訊顯示器</title>
 <style>
   :root {
@@ -22,94 +24,159 @@
     font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
     overflow: hidden;
     user-select: none;
+    -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
-  /* 整個畫面會定時微幅位移，避免 OLED 烙印 */
-  #stage {
-    position: absolute; inset: 0;
-    padding: 3vh 4vw;
-    display: grid;
-    grid-template-columns: 1.15fr 1fr;
+
+  /* ===== 版面：上下兩半，中間空出綠線的位置 =====
+     手機橫放時，綠線是一條水平線，當作 X 軸。
+     第二象限（左上）時間｜第一象限（右上）天氣
+     第三象限（左下）    ｜第四象限（右下）        */
+  .half {
+    position: absolute; left: 0; right: 0;
+    display: grid; grid-template-columns: 1fr 1fr;
+    padding: 0 3vw;
     gap: 3vw;
     transition: transform 2s ease, opacity 1.5s ease;
   }
-  body.night #stage { opacity: .35; }
+  #top { top: 0; }
+  #bottom { bottom: 0; }
+  body.night .half { opacity: .35; }
 
-  /* ---- 左：時間 ---- */
-  .left { display: flex; flex-direction: column; justify-content: center; }
+  /* 每個象限都是 container，字級用 cqh / cqw 跟著象限大小縮放 */
+  .q { container-type: size; min-width: 0; position: relative; }
+
+  /* 綠線遮罩帶：位置與粗細由校正設定決定 */
+  #band { position: absolute; left: 0; right: 0; pointer-events: none; }
+  #band.solid { background: var(--band-color); }
+  #band.glow {
+    background: var(--band-color);
+    box-shadow: 0 0 6px 1px var(--band-color), 0 0 18px 2px color-mix(in srgb, var(--band-color) 40%, transparent);
+  }
+
+  /* ---- 第二象限：時間 ---- */
+  #q2 .wrap { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; }
   #time {
-    font-size: min(24vw, 34vh);
+    font-size: min(64cqh, 31cqw);
     font-weight: 200;
     line-height: .95;
     letter-spacing: -.02em;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   #time .sec { font-size: .28em; color: var(--dim); margin-left: .15em; vertical-align: .9em; }
-  #date { font-size: min(3.6vw, 6vh); color: var(--dim); margin-top: 1.5vh; }
+  #date { font-size: min(12cqh, 6cqw); color: var(--dim); margin-top: 2cqh; white-space: nowrap; }
   #date b { color: var(--fg); font-weight: 400; }
 
-  /* ---- 右：天氣 ---- */
-  .right { display: flex; flex-direction: column; justify-content: center; gap: 2.2vh; min-width: 0; }
-  .now { display: flex; align-items: center; gap: 2vw; }
-  #nowIcon { font-size: min(10vw, 16vh); line-height: 1; }
-  #nowTemp { font-size: min(9vw, 14vh); font-weight: 300; line-height: 1; }
+  /* ---- 第一象限：天氣 ---- */
+  #q1 .wrap { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 5cqh; }
+  .now { display: flex; align-items: center; gap: 3cqw; }
+  #nowIcon { font-size: min(34cqh, 15cqw); line-height: 1; }
+  #nowTemp { font-size: min(34cqh, 15cqw); font-weight: 300; line-height: 1; white-space: nowrap; }
   #nowTemp small { font-size: .4em; color: var(--dim); }
-  .nowMeta { font-size: min(2.2vw, 3.6vh); color: var(--dim); line-height: 1.5; }
+  .nowMeta { font-size: min(8.5cqh, 3.6cqw); color: var(--dim); line-height: 1.45; white-space: nowrap; }
   .nowMeta b { color: var(--fg); font-weight: 400; }
-  #place { font-size: min(2.2vw, 3.6vh); color: var(--accent); }
+  .nowMeta .place { color: var(--accent); }
 
-  .hours { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 1.5vh; }
-  .hours div { text-align: center; font-size: min(1.9vw, 3.2vh); color: var(--dim); }
-  .hours .i { font-size: 1.6em; display: block; margin: .3vh 0; }
+  .hours { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 3cqh; }
+  .hours div { text-align: center; font-size: min(8cqh, 3.3cqw); color: var(--dim); line-height: 1.3; }
+  .hours .i { font-size: 1.5em; display: block; }
   .hours .t { color: var(--fg); }
   .hours .p { color: var(--accent); font-size: .85em; }
 
-  .days { display: grid; gap: .8vh; border-top: 1px solid var(--line); padding-top: 1.5vh; }
-  .day { display: grid; grid-template-columns: 3.2em 1.8em 1fr 3.5em; align-items: center; gap: .8vw; font-size: min(2vw, 3.4vh); }
-  .day .n { color: var(--dim); }
-  .day .rng { color: var(--fg); text-align: right; white-space: nowrap; }
-  .day .bar { height: .35em; border-radius: 1em; background: #1a1a1a; position: relative; }
-  .day .bar i { position: absolute; top: 0; bottom: 0; border-radius: 1em; background: linear-gradient(90deg, var(--accent), var(--warm)); }
-  .day .rain { color: var(--accent); font-size: .85em; text-align: right; }
-
-  #status { position: absolute; right: 2vw; bottom: 1.5vh; font-size: 11px; color: #444; }
-
-  /* 直立時改上下排 */
-  @media (orientation: portrait) {
-    #stage { grid-template-columns: 1fr; grid-template-rows: auto 1fr; padding: 6vh 6vw; }
-    #time { font-size: 26vw; }
-    #date { font-size: 5vw; }
-    #nowIcon { font-size: 16vw; } #nowTemp { font-size: 14vw; }
-    .nowMeta, #place { font-size: 3.6vw; }
-    .hours div { font-size: 3.2vw; } .day { font-size: 3.8vw; }
+  /* ---- 第三、四象限：之後再決定用途 ---- */
+  .placeholder {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #2a2a2a; font-size: min(9cqh, 5cqw);
   }
+
+  #status { position: absolute; right: 1.5vw; bottom: .8vh; font-size: 10px; color: #333; }
+
+  /* 直放時提示橫放 */
+  #rotate { display: none; position: fixed; inset: 0; background: #000; color: var(--dim);
+            align-items: center; justify-content: center; font-size: 5vw; z-index: 5; }
+  @media (orientation: portrait) { #rotate { display: flex; } }
+
+  /* ===== 綠線校正面板（長按畫面 1 秒開啟） ===== */
+  #cal { display: none; position: fixed; inset: 0; z-index: 10; }
+  #cal.on { display: block; }
+  #guide { position: absolute; left: 0; right: 0; height: 2px; background: #ff3b3b; }
+  #guide::before { content: ''; position: absolute; left: 0; right: 0; top: -20px; bottom: -20px; } /* 加大觸控範圍 */
+  #panel {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    background: rgba(20,20,20,.95); border: 1px solid #333; border-radius: 12px;
+    padding: 10px 14px; font-size: 13px; color: #ddd;
+    display: grid; grid-template-columns: auto auto auto auto; gap: 6px 10px; align-items: center;
+  }
+  #panel button, #panel select {
+    background: #2a2a2a; color: #eee; border: 1px solid #444; border-radius: 6px;
+    padding: 4px 10px; font-size: 13px;
+  }
+  #panel .wide { grid-column: span 4; display: flex; gap: 8px; justify-content: flex-end; }
+  #panel input[type=color] { width: 36px; height: 26px; border: none; background: none; }
 </style>
 </head>
 <body>
-<div id="stage">
-  <section class="left">
+<div id="top" class="half">
+  <section class="q" id="q2"><div class="wrap">
     <div id="time">--:--</div>
     <div id="date"></div>
-  </section>
-  <section class="right">
-    <div id="place">定位中…</div>
+  </div></section>
+  <section class="q" id="q1"><div class="wrap">
     <div class="now">
       <div id="nowIcon">·</div>
-      <div>
-        <div id="nowTemp">--<small>°C</small></div>
-        <div class="nowMeta" id="nowMeta"></div>
-      </div>
+      <div id="nowTemp">--<small>°C</small></div>
+      <div class="nowMeta" id="nowMeta">定位中…</div>
     </div>
     <div class="hours" id="hours"></div>
-    <div class="days" id="days"></div>
-  </section>
+  </div></section>
 </div>
+
+<div id="band"></div>
+
+<div id="bottom" class="half">
+  <section class="q" id="q3"><div class="placeholder">第三象限</div></section>
+  <section class="q" id="q4"><div class="placeholder">第四象限</div></section>
+</div>
+
 <div id="status"></div>
+<div id="rotate">請把手機橫放</div>
+
+<div id="cal">
+  <div id="guide"></div>
+  <div id="panel">
+    <span>位置</span>
+    <button data-act="up">▲ 上移</button>
+    <button data-act="down">▼ 下移</button>
+    <span id="calPos"></span>
+
+    <span>遮罩寬度</span>
+    <button data-act="thin">－</button>
+    <button data-act="thick">＋</button>
+    <span id="calW"></span>
+
+    <span>樣式</span>
+    <select id="calStyle">
+      <option value="none">純黑（只避開）</option>
+      <option value="solid">實線（蓋過綠線）</option>
+      <option value="glow">柔光分隔線</option>
+    </select>
+    <input type="color" id="calColor">
+    <span></span>
+
+    <div class="wide">
+      <span style="margin-right:auto;color:#888">拖曳紅線對準綠線，或用 ▲▼ 微調</span>
+      <button data-act="reset">重設</button>
+      <button data-act="cancel">取消</button>
+      <button data-act="save">儲存</button>
+    </div>
+  </div>
+</div>
 
 <script>
 /* ======== 設定 ========
-   網址參數可覆蓋：index.html?lat=25.03&lon=121.56&name=台北
-   night=23-7 表示 23 點到 7 點自動調暗 */
+   網址參數可覆蓋：?lat=25.03&lon=121.56&name=台北&night=23-7 */
 const params = new URLSearchParams(location.search);
 const CONFIG = {
   lat: parseFloat(params.get('lat')) || 25.0330,
@@ -120,24 +187,58 @@ const CONFIG = {
   weatherEveryMin: 15,
 };
 
+/* 綠線位置：以「橫放、正向」時距離畫面頂端的百分比記錄，存在手機的 localStorage。
+   手機轉 180 度時自動鏡像。 */
+const BAND_DEFAULT = { y: 50, w: 4, gap: 6, style: 'none', color: '#1fae4a' };
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+};
+let band = Object.assign({}, BAND_DEFAULT, store.get('band'));
+
 const WEEK = ['日','一','二','三','四','五','六'];
 const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, '0');
+
+/* ---- 版面：依綠線位置切上下兩半 ---- */
+function flipped() {
+  return (screen.orientation?.type || '').includes('secondary');
+}
+function bandY(b = band) { return flipped() ? 100 - b.y : b.y; }   // 目前方向下的百分比
+
+function layout(b = band) {
+  const H = innerHeight;
+  const c = bandY(b) / 100 * H;
+  const half = b.w / 2;
+  const topH = Math.max(0, c - half - b.gap);
+  const botTop = c + half + b.gap;
+  $('top').style.height = topH + 'px';
+  $('bottom').style.height = Math.max(0, H - botTop) + 'px';
+  const el = $('band');
+  el.style.top = (c - half) + 'px';
+  el.style.height = b.w + 'px';
+  el.className = b.style === 'none' ? '' : b.style;
+  el.style.setProperty('--band-color', b.color);
+}
+addEventListener('resize', () => layout());
+screen.orientation?.addEventListener?.('change', () => setTimeout(layout, 300));
 
 /* ---- 時鐘 ---- */
 function tick() {
   const d = new Date();
   $('time').innerHTML = `${pad(d.getHours())}:${pad(d.getMinutes())}<span class="sec">${pad(d.getSeconds())}</span>`;
-  $('date').innerHTML = `${d.getFullYear()} 年 <b>${d.getMonth()+1} 月 ${d.getDate()} 日</b>　星期${WEEK[d.getDay()]}`;
+  $('date').innerHTML = `${d.getMonth()+1} 月 <b>${d.getDate()}</b> 日　星期${WEEK[d.getDay()]}`;
   const [s, e] = CONFIG.night, h = d.getHours();
   document.body.classList.toggle('night', s > e ? (h >= s || h < e) : (h >= s && h < e));
 }
 
-/* ---- 防烙印：每分鐘隨機位移幾個像素 ---- */
+/* ---- 防烙印：每分鐘隨機位移幾個像素（只在各自半邊內動，不會跨過綠線） ---- */
 function shift() {
-  const x = Math.round((Math.random() - .5) * 24);
-  const y = Math.round((Math.random() - .5) * 16);
-  $('stage').style.transform = `translate(${x}px, ${y}px)`;
+  for (const id of ['top', 'bottom']) {
+    const x = Math.round((Math.random() - .5) * 16);
+    const y = Math.round((Math.random() - .5) * 6);
+    $(id).style.transform = `translate(${x}px, ${y}px)`;
+  }
 }
 
 /* ---- 天氣代碼（WMO）對照 ---- */
@@ -158,7 +259,7 @@ function wx(code, isDay = 1) {
 
 function aqiLabel(v) {
   if (v == null) return '';
-  if (v <= 50) return '良好'; if (v <= 100) return '普通'; if (v <= 150) return '對敏感族群不健康';
+  if (v <= 50) return '良好'; if (v <= 100) return '普通'; if (v <= 150) return '敏感族群注意';
   if (v <= 200) return '不健康'; return '非常不健康';
 }
 
@@ -168,61 +269,46 @@ async function loadWeather() {
   const wUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
     + `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m`
     + `&hourly=temperature_2m,weather_code,precipitation_probability,is_day`
-    + `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset`
-    + `&timezone=auto&forecast_days=5`;
-  const aUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=us_aqi,pm2_5&timezone=auto`;
+    + `&daily=sunrise,sunset&timezone=auto&forecast_days=2`;
+  const aUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=us_aqi&timezone=auto`;
   try {
     const [w, a] = await Promise.all([
       fetch(wUrl).then(r => r.json()),
       fetch(aUrl).then(r => r.json()).catch(() => null),
     ]);
     render(w, a);
-    $('status').textContent = `更新於 ${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
+    const n = new Date();
+    $('status').textContent = `更新 ${pad(n.getHours())}:${pad(n.getMinutes())}`;
   } catch (e) {
-    $('status').textContent = '天氣更新失敗，稍後重試';
+    $('status').textContent = '天氣更新失敗';
   }
 }
 
 function render(w, a) {
   const c = w.current;
   const [icon, text] = wx(c.weather_code, c.is_day);
-  $('place').textContent = CONFIG.name;
   $('nowIcon').textContent = icon;
   $('nowTemp').innerHTML = `${Math.round(c.temperature_2m)}<small>°C</small>`;
   const sr = w.daily.sunrise[0].slice(11), ss = w.daily.sunset[0].slice(11);
   const aqi = a?.current?.us_aqi;
   $('nowMeta').innerHTML =
-    `<b>${text}</b>　體感 ${Math.round(c.apparent_temperature)}°<br>`
-    + `濕度 ${c.relative_humidity_2m}%　風速 ${Math.round(c.wind_speed_10m)} km/h<br>`
-    + (aqi != null ? `AQI <b>${Math.round(aqi)}</b> ${aqiLabel(aqi)}　` : '')
+    `<b>${text}</b>　體感 ${Math.round(c.apparent_temperature)}°　<span class="place">${CONFIG.name}</span><br>`
+    + `濕度 ${c.relative_humidity_2m}%　風 ${Math.round(c.wind_speed_10m)} km/h<br>`
+    + (aqi != null ? `AQI <b>${Math.round(aqi)}</b> ${aqiLabel(aqi)}<br>` : '')
     + `☀ ${sr}　☾ ${ss}`;
 
   // 未來 6 個時段（每 2 小時）
-  const nowIdx = w.hourly.time.findIndex(t => new Date(t) > new Date()) ;
+  const nowIdx = w.hourly.time.findIndex(t => new Date(t) > new Date());
   let html = '';
   for (let k = 0; k < 6; k++) {
     const i = nowIdx + k * 2;
-    if (i < 0 || i >= w.hourly.time.length) break;
+    if (nowIdx < 0 || i >= w.hourly.time.length) break;
     const h = w.hourly.time[i].slice(11, 13);
     html += `<div>${h} 時<span class="i">${wx(w.hourly.weather_code[i], w.hourly.is_day[i])[0]}</span>`
-      + `<span class="t">${Math.round(w.hourly.temperature_2m[i])}°</span><br>`
+      + `<span class="t">${Math.round(w.hourly.temperature_2m[i])}°</span> `
       + `<span class="p">${w.hourly.precipitation_probability[i] ?? 0}%</span></div>`;
   }
   $('hours').innerHTML = html;
-
-  // 未來 4 天
-  const D = w.daily;
-  const lo = Math.min(...D.temperature_2m_min.slice(0, 4)), hi = Math.max(...D.temperature_2m_max.slice(0, 4));
-  const span = Math.max(hi - lo, 1);
-  $('days').innerHTML = D.time.slice(0, 4).map((t, i) => {
-    const d = new Date(t + 'T00:00');
-    const name = i === 0 ? '今天' : i === 1 ? '明天' : '週' + WEEK[d.getDay()];
-    const mn = D.temperature_2m_min[i], mx = D.temperature_2m_max[i];
-    const L = (mn - lo) / span * 100, W = (mx - mn) / span * 100;
-    return `<div class="day"><span class="n">${name}</span><span>${wx(D.weather_code[i])[0]}</span>`
-      + `<span class="bar"><i style="left:${L}%;width:${Math.max(W, 4)}%"></i></span>`
-      + `<span class="rng">${Math.round(mn)}° / ${Math.round(mx)}°</span></div>`;
-  }).join('');
 }
 
 /* ---- 定位（可用時才用；失敗就用預設城市） ---- */
@@ -237,22 +323,95 @@ function locate() {
 }
 
 /* ---- 螢幕常亮 + 點一下全螢幕 ---- */
-let wakeLock = null;
 async function keepAwake() {
-  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) {}
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
-document.addEventListener('click', () => {
-  keepAwake();
-  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+
+/* ---- 綠線校正 ---- */
+let draft = null;           // 校正中的暫存值
+let pressTimer = null;
+
+function openCal() {
+  draft = Object.assign({}, band);
+  $('calStyle').value = draft.style;
+  $('calColor').value = draft.color;
+  $('cal').classList.add('on');
+  updateCal();
+}
+function closeCal(save) {
+  if (save) { band = draft; store.set('band', band); }
+  draft = null;
+  $('cal').classList.remove('on');
+  layout();
+}
+function updateCal() {
+  const H = innerHeight;
+  const c = bandY(draft) / 100 * H;
+  $('guide').style.top = (c - 1) + 'px';
+  // 面板放在離紅線較遠的那一半
+  const p = $('panel');
+  if (c > H / 2) { p.style.top = '10px'; p.style.bottom = ''; } else { p.style.bottom = '10px'; p.style.top = ''; }
+  $('calPos').textContent = draft.y.toFixed(2) + '%';
+  $('calW').textContent = draft.w.toFixed(1) + 'px';
+  layout(draft);
+}
+// 一個實體像素換算成百分比，讓 ▲▼ 每次剛好移 1 個實體像素
+const pxStep = () => 100 / (innerHeight * devicePixelRatio);
+
+$('panel').addEventListener('click', e => {
+  const act = e.target.dataset?.act;
+  if (!act) return;
+  const dir = flipped() ? -1 : 1;
+  if (act === 'up') draft.y -= pxStep() * dir;
+  if (act === 'down') draft.y += pxStep() * dir;
+  if (act === 'thin') draft.w = Math.max(0.5, draft.w - 0.5);
+  if (act === 'thick') draft.w += 0.5;
+  if (act === 'reset') { draft = Object.assign({}, BAND_DEFAULT); $('calStyle').value = draft.style; $('calColor').value = draft.color; }
+  if (act === 'cancel') return closeCal(false);
+  if (act === 'save') return closeCal(true);
+  updateCal();
+});
+$('calStyle').addEventListener('change', e => { draft.style = e.target.value; updateCal(); });
+$('calColor').addEventListener('input', e => { draft.color = e.target.value; updateCal(); });
+
+// 拖曳紅線
+$('cal').addEventListener('pointermove', e => {
+  if (!draft || e.buttons === 0 || e.target.closest('#panel')) return;
+  let y = e.clientY / innerHeight * 100;
+  draft.y = flipped() ? 100 - y : y;
+  updateCal();
+});
+$('cal').addEventListener('pointerdown', e => {
+  if (e.target.closest('#panel')) return;
+  let y = e.clientY / innerHeight * 100;
+  draft.y = flipped() ? 100 - y : y;
+  updateCal();
 });
 
+// 主畫面：點一下全螢幕，長按 1 秒開啟校正
+document.addEventListener('pointerdown', e => {
+  if ($('cal').classList.contains('on')) return;
+  pressTimer = setTimeout(() => { pressTimer = null; openCal(); }, 1000);
+});
+document.addEventListener('pointerup', () => {
+  if ($('cal').classList.contains('on')) return;
+  if (pressTimer) {
+    clearTimeout(pressTimer); pressTimer = null;
+    keepAwake();
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+});
+document.addEventListener('pointercancel', () => { clearTimeout(pressTimer); pressTimer = null; });
+document.addEventListener('contextmenu', e => e.preventDefault());
+
 /* ---- 啟動 ---- */
+layout();
 tick(); setInterval(tick, 1000);
 shift(); setInterval(shift, 60e3);
 keepAwake();
 locate().then(() => { loadWeather(); setInterval(loadWeather, CONFIG.weatherEveryMin * 60e3); });
-// 每天凌晨 4 點重新整理一次，避免長時間運作累積問題
+// 每天凌晨 4 點重新整理一次，順便載入 GitHub 上的新版本
 setInterval(() => { const d = new Date(); if (d.getHours() === 4 && d.getMinutes() === 0 && d.getSeconds() < 2) location.reload(); }, 1000);
 </script>
 </body>
