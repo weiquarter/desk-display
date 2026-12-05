@@ -487,11 +487,43 @@ function petDecay() {
 
 function renderPetInfo() {
   const bar = (v, c) => `<span class="bar"><i style="width:${Math.round(v)}%;background:${c}"></i></span>`;
-  $('petInfo').innerHTML = `${pet.name} · 第 ${ageDays()} 天<br>`
+  $('petInfo').innerHTML = `${petName()} · 第 ${ageDays()} 天<br>`
     + `飽足${bar(pet.full, '#a86d2a')}<br>心情${bar(pet.mood, '#3d6f94')}<br>精神${bar(pet.energy, '#3f7d6a')}`;
 }
 
-function say(text, sec = 3) { pv.say = text; pv.sayT = sec * 10; }
+function say(text, sec = 3) { if (text) { pv.say = text; pv.sayT = sec * 10; } }
+
+/* ---- 台詞：讀 pet/lines.txt，沒寫到的分類用下面的預設 ----
+   格式：[分類] 一行，下面每行一句，隨機挑一句說；# 開頭是註解 */
+const LINES = {
+  '名字': ['炸蝦'],
+  '陪玩': ['嘿嘿', '再一次！', '酥酥脆脆', '好開心'],
+  '吃飯': ['好吃！'],
+  '吃飽了': ['吃不下了'],
+  '肚子餓': ['肚子餓了…'],
+  '無聊': ['好無聊…'],
+  '自言自語': [],
+  '被抓起來': ['哇！', '放我下來～', '飛起來了'],
+  '摔下來': ['好暈…'],
+  '睡覺被點': ['Zzz…別吵'],
+  '睡覺被餵': ['睡覺中…'],
+  '睡覺被抓': ['Zzz…？'],
+};
+const pick = k => { const a = LINES[k] || []; return a[Math.floor(Math.random() * a.length)]; };
+const petName = () => LINES['名字'][0] || pet.name;
+fetch('pet/lines.txt?v=' + Date.now()).then(r => r.ok ? r.text() : '').then(txt => {
+  let sec = null;
+  const got = {};
+  for (const raw of txt.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = line.match(/^[\[［【](.+?)[\]］】]$/);    // 全形、半形括號都可以
+    if (m) { sec = m[1].trim(); got[sec] = []; continue; }
+    if (sec) got[sec].push(line);
+  }
+  for (const k in got) if (got[k].length) LINES[k] = got[k];
+  renderPetInfo();
+}).catch(() => {});
 
 // 畫布蓋滿整個畫面（才能拖到上半部），角色大小則以下半部的高度為準
 let petHalfH = 200;
@@ -527,7 +559,8 @@ function petLogic() {
     } else if (!sad() && Math.random() < .004) {
       pv.hop = 8;
     }
-    if (sad() && !pv.say && Math.random() < .002) say(pet.full < 25 ? '肚子餓了…' : '好無聊…');
+    if (sad() && !pv.say && Math.random() < .002) say(pick(pet.full < 25 ? '肚子餓' : '無聊'));
+    else if (!sad() && !pv.say && Math.random() < .0015) say(pick('自言自語'));   // 心情好時偶爾自言自語
   }
   pv.hearts = pv.hearts.filter(h => (h.life -= 1) > 0);
 }
@@ -553,7 +586,7 @@ function petFrame() {
       else {
         pv.vy = 0; pv.vx = 0; pv.tx = pv.x;
         if (pv.act === 'drag') { pv.act = null; pv.actT = 0; }
-        if (pv.fallFrom > petHalfH) say(sleeping() ? 'Zzz…？' : '好暈…', 2);
+        if (pv.fallFrom > petHalfH) say(pick(sleeping() ? '睡覺被抓' : '摔下來'), 2);
         pv.fallFrom = 0;
       }
     }
@@ -671,19 +704,19 @@ function drawPet(zz) {
 }
 
 function petPlay() {
-  if (sleeping()) return say('Zzz…別吵');
+  if (sleeping()) return say(pick('睡覺被點'));
   pv.act = 'play'; pv.actT = 15; pv.hop = 8;
   pet.mood = clamp(pet.mood + 15); pet.energy = clamp(pet.energy - 3);
   pv.hearts.push({ x: pb.x + pb.w / 2, y: pb.y, life: 15 });
-  say(['嘿嘿', '再一次！', '酥酥脆脆', '好開心'][Math.floor(Math.random() * 4)], 2);
+  say(pick('陪玩'), 2);
   store.set('pet', pet); renderPetInfo();
 }
 function petFeed() {
-  if (sleeping()) return say('睡覺中…');
-  if (pet.full > 95) return say('吃不下了');
+  if (sleeping()) return say(pick('睡覺被餵'));
+  if (pet.full > 95) return say(pick('吃飽了'));
   pv.act = 'eat'; pv.actT = 30;
   pet.full = clamp(pet.full + 35); pet.mood = clamp(pet.mood + 5);
-  say('好吃！');
+  say(pick('吃飯'));
   store.set('pet', pet); renderPetInfo();
 }
 
@@ -709,7 +742,7 @@ pc.addEventListener('pointermove', e => {
     d.moved = true;
     clearTimeout(feedTimer); feedTimer = null;
     pv.act = 'drag'; pv.actT = 0; pv.vx = pv.vy = 0; pv.hop = 0;
-    say(sleeping() ? 'Zzz…？' : ['哇！', '放我下來～', '飛起來了'][Math.floor(Math.random() * 3)], 2);
+    say(pick(sleeping() ? '睡覺被抓' : '被抓起來'), 2);
   }
   if (!d.moved) return;
   const now = performance.now(), dt = Math.max(1, now - d.lt);
