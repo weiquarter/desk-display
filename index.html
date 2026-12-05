@@ -16,7 +16,19 @@
     --warm: #ffb86b;
     --line: #222;
   }
+  /* 俐方體 11 號（Cubic 11），授權見 fonts/LICENSE-Cubic11.txt */
+  @font-face {
+    font-family: "Cubic11";
+    src: url("fonts/Cubic_11.woff2") format("woff2");
+    font-display: swap;
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  /* 字型可在校正面板切換：俐方體（預設）或系統黑體 */
+  body.font-cubic, body.font-cubic button, body.font-cubic select {
+    font-family: "Cubic11", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    font-synthesis: none;        /* 像素字不要讓瀏覽器硬加粗 */
+  }
+  body.font-cubic b { font-weight: inherit; }
   html, body {
     height: 100%;
     background: #000;           /* AMOLED 純黑：省電、黑色像素不發光 */
@@ -194,6 +206,14 @@
     <input type="color" id="calColor">
     <span></span>
 
+    <span>字型</span>
+    <select id="calFont">
+      <option value="cubic">俐方體（像素）</option>
+      <option value="system">系統黑體</option>
+    </select>
+    <span></span>
+    <span></span>
+
     <div class="wide">
       <span style="margin-right:auto;color:#888">拖曳紅線對準綠線；斜線區是底部保留</span>
       <button data-act="reset">重設</button>
@@ -219,7 +239,12 @@ const CONFIG = {
 /* 綠線位置：以「橫放、正向」時距離畫面頂端的百分比記錄，存在手機的 localStorage。
    手機轉 180 度時自動鏡像。 */
 // floor＝畫面最底下保留不用的高度（px），給手機支架擋住的部分
-const BAND_DEFAULT = { y: 50, w: 4, gap: 6, style: 'none', color: '#1fae4a', floor: 0 };
+const BAND_DEFAULT = { y: 50, w: 4, gap: 6, style: 'none', color: '#1fae4a', floor: 0, font: 'cubic' };
+const FONT_STACK = {
+  cubic: '"Cubic11", "Noto Sans TC", sans-serif',
+  system: '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif',
+};
+let fontStack = FONT_STACK.cubic;   // 電子雞對話（畫在 canvas 上）也用同一套字型
 let floorPx = 0;            // 目前生效的底部保留（校正中會即時預覽）
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } },
@@ -244,6 +269,9 @@ function layout(b = band) {
   const topH = Math.max(0, c - half - b.gap);
   const botTop = c + half + b.gap;
   $('top').style.height = topH + 'px';
+  const font = FONT_STACK[b.font] ? b.font : 'cubic';
+  document.body.classList.toggle('font-cubic', font === 'cubic');
+  fontStack = FONT_STACK[font];
   floorPx = b.floor || 0;
   $('bottom').style.bottom = floorPx + 'px';
   $('bottom').style.height = Math.max(0, H - botTop - floorPx) + 'px';
@@ -370,6 +398,7 @@ let pressTimer = null;
 function openCal() {
   draft = Object.assign({}, band);
   $('calStyle').value = draft.style;
+  $('calFont').value = draft.font || 'cubic';
   $('calColor').value = draft.color;
   $('cal').classList.add('on');
   updateCal();
@@ -407,12 +436,13 @@ $('panel').addEventListener('click', e => {
   if (act === 'floorUp') draft.floor = Math.min(innerHeight * .25, (draft.floor || 0) + 4);
   if (act === 'floorDown') draft.floor = Math.max(0, (draft.floor || 0) - 4);
   if (act === 'thick') draft.w += 0.5;
-  if (act === 'reset') { draft = Object.assign({}, BAND_DEFAULT); $('calStyle').value = draft.style; $('calColor').value = draft.color; }
+  if (act === 'reset') { draft = Object.assign({}, BAND_DEFAULT); $('calStyle').value = draft.style; $('calColor').value = draft.color; $('calFont').value = draft.font; }
   if (act === 'cancel') return closeCal(false);
   if (act === 'save') return closeCal(true);
   updateCal();
 });
 $('calStyle').addEventListener('change', e => { draft.style = e.target.value; updateCal(); });
+$('calFont').addEventListener('change', e => { draft.font = e.target.value; updateCal(); });
 $('calColor').addEventListener('input', e => { draft.color = e.target.value; updateCal(); });
 
 // 拖曳紅線
@@ -716,7 +746,7 @@ function drawPet(zz) {
   }
   // 對話
   if (pv.say) {
-    pg.font = `${Math.max(11, Math.round(P * 1.6))}px "Noto Sans TC", sans-serif`;
+    pg.font = `${Math.max(11, Math.round(P * 1.6))}px ${fontStack}`;
     pg.fillStyle = '#aaa'; pg.textAlign = 'center';
     pg.fillText(pv.say, Math.min(W - 40, Math.max(40, ox + sw / 2)), Math.max(14, oy - P * 1.5));
     pg.textAlign = 'start';
