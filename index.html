@@ -119,6 +119,10 @@
   #cal { display: none; position: fixed; inset: 0; z-index: 10; }
   #cal.on { display: block; }
   #guide { position: absolute; left: 0; right: 0; height: 2px; background: #ff3b3b; }
+  /* 底部保留區：被支架擋住的範圍，校正時以斜線標示 */
+  #floorZone { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none;
+               border-top: 2px dashed #ffb86b;
+               background: repeating-linear-gradient(45deg, rgba(255,184,107,.18) 0 6px, transparent 6px 12px); }
   #guide::before { content: ''; position: absolute; left: 0; right: 0; top: -20px; bottom: -20px; } /* 加大觸控範圍 */
   #panel {
     position: absolute; left: 50%; transform: translateX(-50%);
@@ -164,6 +168,7 @@
 
 <div id="cal">
   <div id="guide"></div>
+  <div id="floorZone"></div>
   <div id="panel">
     <span>位置</span>
     <button data-act="up">▲ 上移</button>
@@ -175,6 +180,11 @@
     <button data-act="thick">＋</button>
     <span id="calW"></span>
 
+    <span>底部保留</span>
+    <button data-act="floorDown">－</button>
+    <button data-act="floorUp">＋</button>
+    <span id="calFloor"></span>
+
     <span>樣式</span>
     <select id="calStyle">
       <option value="none">純黑（只避開）</option>
@@ -185,7 +195,7 @@
     <span></span>
 
     <div class="wide">
-      <span style="margin-right:auto;color:#888">拖曳紅線對準綠線，或用 ▲▼ 微調</span>
+      <span style="margin-right:auto;color:#888">拖曳紅線對準綠線；斜線區是底部保留</span>
       <button data-act="reset">重設</button>
       <button data-act="cancel">取消</button>
       <button data-act="save">儲存</button>
@@ -208,7 +218,9 @@ const CONFIG = {
 
 /* 綠線位置：以「橫放、正向」時距離畫面頂端的百分比記錄，存在手機的 localStorage。
    手機轉 180 度時自動鏡像。 */
-const BAND_DEFAULT = { y: 50, w: 4, gap: 6, style: 'none', color: '#1fae4a' };
+// floor＝畫面最底下保留不用的高度（px），給手機支架擋住的部分
+const BAND_DEFAULT = { y: 50, w: 4, gap: 6, style: 'none', color: '#1fae4a', floor: 0 };
+let floorPx = 0;            // 目前生效的底部保留（校正中會即時預覽）
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
@@ -232,7 +244,10 @@ function layout(b = band) {
   const topH = Math.max(0, c - half - b.gap);
   const botTop = c + half + b.gap;
   $('top').style.height = topH + 'px';
-  $('bottom').style.height = Math.max(0, H - botTop) + 'px';
+  floorPx = b.floor || 0;
+  $('bottom').style.bottom = floorPx + 'px';
+  $('bottom').style.height = Math.max(0, H - botTop - floorPx) + 'px';
+  $('floorZone').style.height = floorPx + 'px';
   const el = $('band');
   el.style.top = (c - half) + 'px';
   el.style.height = b.w + 'px';
@@ -371,9 +386,12 @@ function updateCal() {
   $('guide').style.top = (c - 1) + 'px';
   // 面板放在離紅線較遠的那一半
   const p = $('panel');
-  if (c > H / 2) { p.style.top = '10px'; p.style.bottom = ''; } else { p.style.bottom = '10px'; p.style.top = ''; }
+  // 面板預設放上面，避免蓋住底部保留區；紅線在上方時才移到下面（保留區之上）
+  if (c > H * .4) { p.style.top = '10px'; p.style.bottom = ''; }
+  else { p.style.bottom = ((draft.floor || 0) + 10) + 'px'; p.style.top = ''; }
   $('calPos').textContent = draft.y.toFixed(2) + '%';
   $('calW').textContent = draft.w.toFixed(1) + 'px';
+  $('calFloor').textContent = (draft.floor || 0) + 'px';
   layout(draft);
 }
 // 一個實體像素換算成百分比，讓 ▲▼ 每次剛好移 1 個實體像素
@@ -386,6 +404,8 @@ $('panel').addEventListener('click', e => {
   if (act === 'up') draft.y -= pxStep() * dir;
   if (act === 'down') draft.y += pxStep() * dir;
   if (act === 'thin') draft.w = Math.max(0.5, draft.w - 0.5);
+  if (act === 'floorUp') draft.floor = Math.min(innerHeight * .25, (draft.floor || 0) + 4);
+  if (act === 'floorDown') draft.floor = Math.max(0, (draft.floor || 0) - 4);
   if (act === 'thick') draft.w += 0.5;
   if (act === 'reset') { draft = Object.assign({}, BAND_DEFAULT); $('calStyle').value = draft.style; $('calColor').value = draft.color; }
   if (act === 'cancel') return closeCal(false);
@@ -598,7 +618,7 @@ function drawPet(zz) {
   const W = pc.width, H = petHalfH, FH = pc.height;
   pg.clearRect(0, 0, W, FH);
   const grow = .75 + .25 * Math.min(1, (ageDays() - 1) / 7);         // 前一週慢慢長大
-  const groundY = FH - Math.max(6, H * .08);
+  const groundY = FH - floorPx - Math.max(6, H * .08);   // 地面在支架保留區上方
   let P, sw, sh;
   if (sprite.img) {
     // 外部角色圖：整數倍放大，維持像素銳利
