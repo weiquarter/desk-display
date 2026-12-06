@@ -537,6 +537,18 @@ const SIX_MAP = [0, 0, 0, 1, 2, 2, 2, 0, 3, 4, 5];
   };
   im.src = 'pet/sprite.png?v=' + Date.now();
 })();
+/* 外部食物圖：pet/food.png、food2.png … food9.png，每次餵食隨機挑一張。
+   正方形格子由左到右是「越吃越少」的過程，只有 1 格就從嘴巴那側慢慢裁掉。 */
+const foods = [];
+let curFood = null;
+(function loadFood(i) {
+  const im = new Image();
+  im.onload = () => {
+    foods.push({ img: im, F: im.height, n: Math.max(1, Math.floor(im.width / im.height)) });
+    if (i < 9) loadFood(i + 1);
+  };
+  im.src = `pet/food${i > 1 ? i : ''}.png?v=` + Date.now();
+})(1);
 
 const PET_DEFAULT = () => ({ full: 80, mood: 80, energy: 80, born: Date.now(), last: Date.now(), name: '炸蝦' });
 let pet = Object.assign(PET_DEFAULT(), store.get('pet'));
@@ -748,8 +760,26 @@ function drawPet(zz) {
   }  // 內建炸蝦結束
   pg.globalAlpha = 1;
 
-  // 吃飯：嘴巴前面放一顆飯糰，越吃越小
-  if (pv.act === 'eat') {
+  // 吃飯：嘴巴前面放食物，越吃越小
+  if (pv.act === 'eat' && curFood) {
+    const fd = curFood, s = Math.max(1, Math.floor(sh * .5 / fd.F)), size = fd.F * s;
+    const done = 1 - pv.actT / 30;                      // 0 → 1
+    const fx = pv.dir > 0 ? ox + sw : ox - size, fy = groundY - size;
+    pg.imageSmoothingEnabled = false;
+    if (fd.n > 1) {
+      const f = Math.min(fd.n - 1, Math.floor(done * fd.n));
+      pg.save();                                         // 面向左時翻轉，讓咬過的那側朝向嘴巴
+      if (pv.dir < 0) { pg.translate(fx + size, fy); pg.scale(-1, 1); } else pg.translate(fx, fy);
+      pg.drawImage(fd.img, f * fd.F, 0, fd.F, fd.F, 0, 0, size, size);
+      pg.restore();
+    } else {
+      // 只有一格：從靠近嘴巴那側一口一口裁掉
+      const keep = Math.max(1, Math.round(fd.F * Math.ceil((1 - done) * 3) / 3));
+      const cut = fd.F - keep;
+      if (pv.dir > 0) pg.drawImage(fd.img, cut, 0, keep, fd.F, fx + cut * s, fy, keep * s, size);
+      else pg.drawImage(fd.img, 0, 0, keep, fd.F, fx, fy, keep * s, size);
+    }
+  } else if (pv.act === 'eat') {
     const left = Math.ceil(pv.actT / 10);
     const fx = pv.dir > 0 ? ox + sw + P : ox - 4 * P, fy = groundY - 3 * P;
     for (let i = 0; i < left; i++) for (let j = 0; j < 3; j++) {
@@ -792,6 +822,7 @@ function petFeed() {
   if (sleeping()) return say(pick('睡覺被餵'));
   if (pet.full > 95) return say(pick('吃飽了'));
   pv.act = 'eat'; pv.actT = 30;
+  curFood = foods.length ? foods[Math.floor(Math.random() * foods.length)] : null;
   pet.full = clamp(pet.full + 35); pet.mood = clamp(pet.mood + 5);
   say(pick('吃飯'));
   store.set('pet', pet); renderPetInfo();
